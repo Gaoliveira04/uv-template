@@ -137,6 +137,10 @@ gh-setup:
     for name in "good first issue" "help wanted" duplicate invalid wontfix question documentation; do
         gh label delete "$name" --yes 2>/dev/null && echo "label $name deleted" || true
     done
+    # SECURITY.md points reporters here; GitHub leaves it off on new repos.
+    if [ "$(answer visibility)" = public ]; then
+        gh api -X PUT "repos/$repo/private-vulnerability-reporting" --silent && echo "private vulnerability reporting enabled"
+    fi
     if [ "$(answer include_docs)" = true ]; then
         # shortcut: private repos on a free plan cannot use Pages; the warning is the only signal.
         gh api "repos/$repo/pages" --silent 2>/dev/null && echo "pages exists, skipped" ||
