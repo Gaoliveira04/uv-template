@@ -112,7 +112,9 @@ gh-setup:
     # shortcut: project board needs the 'project' token scope; refresh runs only when it is missing.
     if [ "$(answer include_project_board)" = true ]; then gh auth status 2>&1 | grep -q "'project'" || gh auth refresh -s project; fi
     if ! git remote get-url origin >/dev/null 2>&1; then
-        gh repo create "--$(answer visibility)" --source . --push
+        # Name the repo and push main explicitly: gh defaults to your account, the folder name and the current branch.
+        gh repo create "$(answer github_user)/$(answer project_name)" "--$(answer visibility)" --source . --remote origin
+        git push -u origin main
     fi
     if [ "{{base}}" = dev ]; then git push -u origin dev; fi
     repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
