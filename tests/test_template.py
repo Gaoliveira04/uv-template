@@ -49,10 +49,16 @@ FLIPPED: dict[str, object] = {
 NO_CLI: dict[str, object] = {"include_cli": False}
 
 
-def generate(dst: Path, overwrite: bool = False, **data: object) -> None:
-    """Render the template into `dst` with demo answers, overridden by `data`."""
+def generate(
+    dst: Path,
+    overwrite: bool = False,
+    src: Path = ROOT,
+    vcs_ref: str = "HEAD",
+    **data: object,
+) -> None:
+    """Render the template at `src` into `dst` with demo answers, overridden by `data`."""
     run_copy(
-        src_path=str(object=ROOT),
+        src_path=str(object=src),
         dst_path=dst,
         data={
             "project_name": "demo-app",
@@ -63,7 +69,7 @@ def generate(dst: Path, overwrite: bool = False, **data: object) -> None:
         },
         defaults=True,
         overwrite=overwrite,
-        vcs_ref="HEAD",
+        vcs_ref=vcs_ref,
         unsafe=True,
         quiet=True,
     )
@@ -323,21 +329,7 @@ def test_copier_update_applies_template_changes(tmp_path, data):
     commit_all(tpl, "v1")
     assert git(tpl, "tag", "v0.1.0").returncode == 0
 
-    run_copy(
-        src_path=str(object=tpl),
-        dst_path=proj,
-        data={
-            "project_name": "demo-app",
-            "github_user": "demo-user",
-            "author_name": "Demo Author",
-            "author_email": "demo@example.com",
-            **data,
-        },
-        defaults=True,
-        vcs_ref="v0.1.0",
-        unsafe=True,
-        quiet=True,
-    )
+    generate(dst=proj, src=tpl, vcs_ref="v0.1.0", **data)
     (proj / "README.md").write_text("# Mine\n")
     commit_all(proj, "local edit")
 
