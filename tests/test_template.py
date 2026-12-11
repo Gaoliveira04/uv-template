@@ -129,8 +129,8 @@ def test_generated_project_works(project, data):
 def test_flipped_options_work(project):
     """Non-default answers change the right files and still pass the gate.
 
-    CodeQL is added, the Python floor rises, and docs, Claude files and the
-    `dev` ruleset are dropped.
+    CodeQL is added, the Python floor rises, and docs, Claude files, the
+    `dev` ruleset and the `dev` branch are dropped.
     """
     dst: Path = project(**FLIPPED)
     assert (dst / ".github/workflows/codeql.yml").is_file()
@@ -150,6 +150,7 @@ def test_flipped_options_work(project):
 
     rulesets: list[str] = sorted(p.name for p in (dst / ".github/rulesets").iterdir())
     assert rulesets == ["main.json", "release-tags.json"]
+    assert git(dst, "rev-parse", "-q", "--verify", "refs/heads/dev").returncode != 0
     run(dst, *GATE)
 
 
