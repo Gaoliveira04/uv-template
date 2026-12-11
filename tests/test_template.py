@@ -354,22 +354,26 @@ def test_copier_update_applies_template_changes(tmp_path, data):
     assert answers["_src_path"] == str(tpl)
 
 
-def test_release_prepare_pushes_release_branch(tmp_path):
-    """release-prepare syncs main, bumps the version, writes the changelog and pushes (to a local origin)."""
+@pytest.mark.parametrize(
+    argnames=("branch_model", "base"),
+    argvalues=[("gitflow", "dev"), ("trunk", "main")],
+)
+def test_release_prepare_pushes_release_branch(tmp_path, branch_model, base):
+    """release-prepare runs on the base branch, bumps the version, writes the changelog and pushes (to a local origin)."""
     origin, proj = tmp_path / "origin.git", tmp_path / "proj"
     assert git(tmp_path, "init", "-q", "--bare", str(origin)).returncode == 0
-    generate(dst=proj)
+    generate(dst=proj, branch_model=branch_model)
     for args in (
         ("remote", "add", "origin", str(origin)),
         ("push", "-q", "origin", "main"),
-        ("switch", "-q", "dev"),
+        ("switch", "-q", base),
     ):
         assert git(proj, *args).returncode == 0, args
     assert (
         git(proj, *IDENT, "commit", "-qn", "--allow-empty", "-m", "feat: x").returncode
         == 0
     )
-    assert git(proj, "push", "-q", "-u", "origin", "dev").returncode == 0
+    assert git(proj, "push", "-q", "-u", "origin", base).returncode == 0
 
     run(proj, "just", "--yes", "release-prepare", "0.1.0")
 
