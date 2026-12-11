@@ -23,6 +23,15 @@
         "\\b(?<depName>zizmor|git-cliff)==(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
       "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Git hook revs in prek.toml",
+      "managerFilePatterns": ["/^template/prek\\.toml\\.jinja$/"],
+      "matchStrings": [
+        "repo = \"https://github\\.com/(?<depName>[^\"]+)\"\\nrev = \"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-tags"
     }
   ],
   "packageRules": [

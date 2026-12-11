@@ -115,6 +115,7 @@ just
 | `dev-protection` ruleset | Same rules, squash only (gitflow only) |
 | `release-tags` ruleset | `v*` tags can't be moved or deleted |
 | Labels | From `.github/labels.json`; GitHub's unused defaults are removed |
+| Private vulnerability reporting | Turned on for public repos, so the link in `SECURITY.md` works |
 | Project board | Linked to the repo, with a Size field (`include_project_board`) |
 
 Rulesets are created once and skipped if they exist.

@@ -171,5 +171,5 @@ _tasks:
     - "[ -d .git ] || git init --quiet -b main"
     - >-
         git rev-parse -q --verify HEAD >/dev/null
-        || { git add -A && git commit --quiet -m "chore: initial commit from template" && git branch dev; }
+        || { git add -A && git commit --quiet -m "chore: initial commit from template"{% if branch_model == 'gitflow' %} && git branch dev{% endif %}; }
     - command -v prek >/dev/null && prek install || echo "prek not found; run 'prek install' to enable the git hooks"

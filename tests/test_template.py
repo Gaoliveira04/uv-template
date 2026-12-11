@@ -48,11 +48,19 @@ FLIPPED: dict[str, object] = {
 
 NO_CLI: dict[str, object] = {"include_cli": False}
 
+IDENT: tuple[str, ...] = ("-c", "user.name=t", "-c", "user.email=t@t")
 
-def generate(dst: Path, overwrite: bool = False, **data: object) -> None:
-    """Render the template into `dst` with demo answers, overridden by `data`."""
+
+def generate(
+    dst: Path,
+    overwrite: bool = False,
+    src: Path = ROOT,
+    vcs_ref: str = "HEAD",
+    **data: object,
+) -> None:
+    """Render the template at `src` into `dst` with demo answers, overridden by `data`."""
     run_copy(
-        src_path=str(object=ROOT),
+        src_path=str(object=src),
         dst_path=dst,
         data={
             "project_name": "demo-app",
@@ -63,7 +71,7 @@ def generate(dst: Path, overwrite: bool = False, **data: object) -> None:
         },
         defaults=True,
         overwrite=overwrite,
-        vcs_ref="HEAD",
+        vcs_ref=vcs_ref,
         unsafe=True,
         quiet=True,
     )
@@ -129,8 +137,8 @@ def test_generated_project_works(project, data):
 def test_flipped_options_work(project):
     """Non-default answers change the right files and still pass the gate.
 
-    CodeQL is added, the Python floor rises, and docs, Claude files and the
-    `dev` ruleset are dropped.
+    CodeQL is added, the Python floor rises, and docs, Claude files, the
+    `dev` ruleset and the `dev` branch are dropped.
     """
     dst: Path = project(**FLIPPED)
     assert (dst / ".github/workflows/codeql.yml").is_file()
@@ -150,6 +158,7 @@ def test_flipped_options_work(project):
 
     rulesets: list[str] = sorted(p.name for p in (dst / ".github/rulesets").iterdir())
     assert rulesets == ["main.json", "release-tags.json"]
+    assert git(dst, "rev-parse", "-q", "--verify", "refs/heads/dev").returncode != 0
     run(dst, *GATE)
 
 
@@ -275,15 +284,7 @@ def test_copy_over_existing_repo_keeps_user_files(tmp_path):
 def test_changelog_ends_with_one_newline(tmp_path):
     """git-cliff pads the file; the end-of-file-fixer hook would otherwise fail release-prepare."""
     generate(dst=tmp_path)
-    commit = (
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qn",
-        "--allow-empty",
-    )
+    commit = (*IDENT, "commit", "-qn", "--allow-empty")
     for message in ("feat: x", "Merge pull request #1 from a/b", "loose words"):
         assert git(tmp_path, *commit, "-m", message).returncode == 0
     result = subprocess.run(
@@ -299,9 +300,6 @@ def test_changelog_ends_with_one_newline(tmp_path):
     assert "feat" not in text and "X" in text
     assert "Merge pull request" not in text and "oose words" not in text
     assert "parse error" not in result.stderr
-
-
-IDENT: tuple[str, ...] = ("-c", "user.name=t", "-c", "user.email=t@t")
 
 
 def commit_all(cwd: Path, message: str) -> None:
@@ -322,21 +320,7 @@ def test_copier_update_applies_template_changes(tmp_path, data):
     commit_all(tpl, "v1")
     assert git(tpl, "tag", "v0.1.0").returncode == 0
 
-    run_copy(
-        src_path=str(object=tpl),
-        dst_path=proj,
-        data={
-            "project_name": "demo-app",
-            "github_user": "demo-user",
-            "author_name": "Demo Author",
-            "author_email": "demo@example.com",
-            **data,
-        },
-        defaults=True,
-        vcs_ref="v0.1.0",
-        unsafe=True,
-        quiet=True,
-    )
+    generate(dst=proj, src=tpl, vcs_ref="v0.1.0", **data)
     (proj / "README.md").write_text("# Mine\n")
     commit_all(proj, "local edit")
 
@@ -353,22 +337,26 @@ def test_copier_update_applies_template_changes(tmp_path, data):
     assert answers["_src_path"] == str(tpl)
 
 
-def test_release_prepare_pushes_release_branch(tmp_path):
-    """release-prepare syncs main, bumps the version, writes the changelog and pushes (to a local origin)."""
+@pytest.mark.parametrize(
+    argnames=("branch_model", "base"),
+    argvalues=[("gitflow", "dev"), ("trunk", "main")],
+)
+def test_release_prepare_pushes_release_branch(tmp_path, branch_model, base):
+    """release-prepare runs on the base branch, bumps the version, writes the changelog and pushes (to a local origin)."""
     origin, proj = tmp_path / "origin.git", tmp_path / "proj"
     assert git(tmp_path, "init", "-q", "--bare", str(origin)).returncode == 0
-    generate(dst=proj)
+    generate(dst=proj, branch_model=branch_model)
     for args in (
         ("remote", "add", "origin", str(origin)),
         ("push", "-q", "origin", "main"),
-        ("switch", "-q", "dev"),
+        ("switch", "-q", base),
     ):
         assert git(proj, *args).returncode == 0, args
     assert (
         git(proj, *IDENT, "commit", "-qn", "--allow-empty", "-m", "feat: x").returncode
         == 0
     )
-    assert git(proj, "push", "-q", "-u", "origin", "dev").returncode == 0
+    assert git(proj, "push", "-q", "-u", "origin", base).returncode == 0
 
     run(proj, "just", "--yes", "release-prepare", "0.1.0")
 
@@ -376,3 +364,16 @@ def test_release_prepare_pushes_release_branch(tmp_path):
     assert git(proj, "status", "--porcelain").stdout == ""
     assert 'version = "0.1.0"' in (proj / "pyproject.toml").read_text()
     assert (proj / "CHANGELOG.md").read_text().endswith("- X\n")
+
+
+def test_release_prepare_rejects_leading_v(project):
+    """`v1.2.3` would make a `vv1.2.3` branch and changelog link; the guard runs first, so nothing changes."""
+    result = subprocess.run(
+        args=["just", "--yes", "release-prepare", "v0.1.0"],
+        cwd=project(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "no leading v" in result.stdout + result.stderr
