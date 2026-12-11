@@ -376,3 +376,16 @@ def test_release_prepare_pushes_release_branch(tmp_path):
     assert git(proj, "status", "--porcelain").stdout == ""
     assert 'version = "0.1.0"' in (proj / "pyproject.toml").read_text()
     assert (proj / "CHANGELOG.md").read_text().endswith("- X\n")
+
+
+def test_release_prepare_rejects_leading_v(project):
+    """`v1.2.3` would make a `vv1.2.3` branch and changelog link; the guard runs first, so nothing changes."""
+    result = subprocess.run(
+        args=["just", "--yes", "release-prepare", "v0.1.0"],
+        cwd=project(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "no leading v" in result.stdout + result.stderr

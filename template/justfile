@@ -162,6 +162,7 @@ gh-setup:
 release-prepare version:
     #!/usr/bin/env bash
     set -euo pipefail
+    [[ "{{version}}" =~ ^[0-9] ]] || { echo "version must look like 1.2.3 (no leading v)"; exit 1; }
     base="{{base}}"
     test "$(git branch --show-current)" = "$base" || { echo "run on $base"; exit 1; }
     test -z "$(git status --porcelain)" || { echo "working tree is not clean"; exit 1; }
