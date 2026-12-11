@@ -48,6 +48,8 @@ FLIPPED: dict[str, object] = {
 
 NO_CLI: dict[str, object] = {"include_cli": False}
 
+IDENT: tuple[str, ...] = ("-c", "user.name=t", "-c", "user.email=t@t")
+
 
 def generate(
     dst: Path,
@@ -282,15 +284,7 @@ def test_copy_over_existing_repo_keeps_user_files(tmp_path):
 def test_changelog_ends_with_one_newline(tmp_path):
     """git-cliff pads the file; the end-of-file-fixer hook would otherwise fail release-prepare."""
     generate(dst=tmp_path)
-    commit = (
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qn",
-        "--allow-empty",
-    )
+    commit = (*IDENT, "commit", "-qn", "--allow-empty")
     for message in ("feat: x", "Merge pull request #1 from a/b", "loose words"):
         assert git(tmp_path, *commit, "-m", message).returncode == 0
     result = subprocess.run(
@@ -306,9 +300,6 @@ def test_changelog_ends_with_one_newline(tmp_path):
     assert "feat" not in text and "X" in text
     assert "Merge pull request" not in text and "oose words" not in text
     assert "parse error" not in result.stderr
-
-
-IDENT: tuple[str, ...] = ("-c", "user.name=t", "-c", "user.email=t@t")
 
 
 def commit_all(cwd: Path, message: str) -> None:
