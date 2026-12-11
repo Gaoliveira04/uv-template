@@ -1,0 +1,207 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set dotenv-load
+
+uv_run := "uv run --locked"
+py_paths := "src/ tests/"
+git_cliff := "uvx git-cliff==2.14.2"
+base := if `sed -n 's/^branch_model: *//p' .copier-answers.yml 2>/dev/null || true` == "trunk" { "main" } else { "dev" }
+
+[private]
+default:
+    @just --list
+
+
+# Sync the local Python environment with uv.lock
+[group('deps')]
+sync:
+    uv sync --locked
+
+# Check that the lockfile is up to date
+[group('deps')]
+lock:
+    uv lock --check
+
+
+# Check with ruff linter
+[group('quality')]
+lint:
+    {{uv_run}} ruff check {{py_paths}}
+
+# Verify formatting, lint, types and tests without modifying files (same as CI)
+[group('quality')]
+check:
+    {{uv_run}} ruff format --check {{py_paths}}
+    {{uv_run}} ruff check {{py_paths}}
+    {{uv_run}} lint-imports
+    {{uv_run}} ty check
+    {{uv_run}} pytest
+
+# Apply ruff lint fixes and formatting
+[group('quality')]
+fix:
+    {{uv_run}} ruff check --fix {{py_paths}}
+    {{uv_run}} ruff format {{py_paths}}
+
+
+# Type-check with ty
+[group('quality')]
+typecheck:
+    {{uv_run}} ty check
+
+# Run pytest; extra args pass through (just test -k name)
+[group('test')]
+test *args:
+    {{uv_run}} pytest -v {{args}}
+
+# Run pytest with coverage and write an HTML report to htmlcov/
+[group('test')]
+test-cov:
+    {{uv_run}} pytest --cov-report=html
+
+# Run pytest and drop into the debugger on failure
+[group('test')]
+pdb *args:
+    {{uv_run}} pytest --pdb --maxfail=10 {{args}}
+
+
+# Run the builtin docs development server
+[group('documentation')]
+docs-serve:
+    test -f zensical.toml || { echo "this project has no docs"; exit 1; }
+    {{uv_run}} zensical serve
+
+
+# Run git hooks with prek
+[group('hooks')]
+precommit:
+    prek run --all-files
+
+# git-cliff output ends with extra blank lines, which the end-of-file-fixer hook would rewrite and fail the commit
+[private]
+_cliff args:
+    {{git_cliff}} {{args}} -o CHANGELOG.md
+    printf '%s\n' "$(cat CHANGELOG.md)" > CHANGELOG.md.tmp && mv CHANGELOG.md.tmp CHANGELOG.md
+
+# Regenerate CHANGELOG.md from Conventional Commits
+[group('release')]
+changelog: (_cliff "")
+
+
+# Check, push the current feature branch and open its PR into the base branch (Closes #N from a <type>/<N>-<slug> branch)
+[group('github')]
+ship:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    branch="$(git branch --show-current)"
+    case "$branch" in main|dev|"") echo "ship from a feature branch, not '${branch:-detached HEAD}'"; exit 1;; esac
+    base="{{base}}"
+    just check
+    git push -u origin HEAD
+    if url="$(gh pr view --json url --jq .url 2>/dev/null)"; then echo "PR already open: $url"; exit 0; fi
+    args=(--base "$base" --fill)
+    if [[ "$branch" =~ ^[a-z]+/([0-9]+)- ]]; then args+=(--body "Closes #${BASH_REMATCH[1]}"); fi
+    gh pr create "${args[@]}"
+
+# One-time GitHub setup: create the repo if missing (visibility from copier), push dev, then merge settings, rulesets, labels and a project board
+[group('github')]
+[confirm('Create the GitHub repo if missing, then apply merge settings, rulesets, labels and a project board?')]
+gh-setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    answer() { sed -n "s/^$1: *//p" .copier-answers.yml | tr -d "'\""; }
+    # shortcut: project board needs the 'project' token scope; refresh runs only when it is missing.
+    if [ "$(answer include_project_board)" = true ]; then gh auth status 2>&1 | grep -q "'project'" || gh auth refresh -s project; fi
+    if ! git remote get-url origin >/dev/null 2>&1; then
+        gh repo create "--$(answer visibility)" --source . --push
+    fi
+    if [ "{{base}}" = dev ]; then git push -u origin dev; fi
+    repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+    owner="${repo%/*}"; title="${repo#*/}"
+    json() { uv run --locked --quiet python -c "import json,sys; d=json.load(open(sys.argv[1])); $2" "$1"; }
+    # Merge commits stay on: main-protection merges dev -> main with them.
+    gh api -X PATCH "repos/$repo" --silent \
+        -F allow_merge_commit=true -F allow_squash_merge=true -F allow_rebase_merge=false \
+        -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY
+    echo "merge settings applied"
+    # shortcut: rulesets are created once, not updated; delete one in GitHub and re-run to change it.
+    existing="$(gh api "repos/$repo/rulesets" --jq '.[].name')"
+    for f in .github/rulesets/*.json; do
+        name="$(json "$f" "print(d['name'])")"
+        if grep -qxF "$name" <<<"$existing"; then echo "ruleset $name exists, skipped"; continue; fi
+        gh api -X POST "repos/$repo/rulesets" --input "$f" --silent && echo "ruleset $name created"
+    done
+    json .github/labels.json "print('\n'.join(f\"{l['name']}\t{l['color']}\t{l['description']}\" for l in d))" |
+        while IFS=$'\t' read -r name color desc; do gh label create "$name" --color "$color" --description "$desc" --force; done
+    for name in "good first issue" "help wanted" duplicate invalid wontfix question documentation; do
+        gh label delete "$name" --yes 2>/dev/null && echo "label $name deleted" || true
+    done
+    if [ "$(answer include_docs)" = true ]; then
+        # shortcut: private repos on a free plan cannot use Pages; the warning is the only signal.
+        gh api "repos/$repo/pages" --silent 2>/dev/null && echo "pages exists, skipped" ||
+            { gh api -X POST "repos/$repo/pages" -f build_type=workflow --silent && echo "pages enabled" ||
+                echo "WARNING: could not enable Pages; enable it in Settings > Pages (source: GitHub Actions) or the docs deploy will fail"; }
+    fi
+    if [ "$(answer include_project_board)" != true ]; then
+        echo "project board skipped (include_project_board is false)"
+    elif gh project list --owner "$owner" --format json --jq ".projects[].title" | grep -qxF "$title"; then
+        echo "project $title exists, skipped"
+    else
+        num="$(gh project create --owner "$owner" --title "$title" --format json --jq .number)"
+        gh project link "$num" --owner "$owner" --repo "$repo"
+        gh project field-create "$num" --owner "$owner" --name Size --data-type SINGLE_SELECT --single-select-options S,M,L >/dev/null
+        echo "project $title created: turn on its 'Auto-add to project' workflow in the GitHub UI (the CLI cannot)"
+    fi
+    echo "To publish to PyPI: add a Trusted Publisher on pypi.org for workflow release.yml and environment pypi, then set the repo variable PUBLISH_TO_PYPI=true"
+
+
+# Prepare a release from the base branch (dev, or main with trunk): bump version, regenerate CHANGELOG.md, commit on release/vX.Y.Z and push it
+[group('release')]
+[confirm('Create release/vX.Y.Z, commit the version bump and push it?')]
+release-prepare version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base="{{base}}"
+    test "$(git branch --show-current)" = "$base" || { echo "run on $base"; exit 1; }
+    test -z "$(git status --porcelain)" || { echo "working tree is not clean"; exit 1; }
+    git fetch --tags origin
+    test "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$base")" || { echo "$base must match origin/$base"; exit 1; }
+    ! git ls-remote --heads origin "refs/heads/release/v{{version}}" | grep -q . || { echo "release/v{{version}} exists on origin"; exit 1; }
+    ! git rev-parse -q --verify "refs/tags/v{{version}}" >/dev/null || { echo "tag v{{version}} exists locally"; exit 1; }
+    ! git ls-remote --tags origin "refs/tags/v{{version}}" | grep -q . || { echo "tag v{{version}} exists on origin"; exit 1; }
+    git switch -c "release/v{{version}}"
+    # The last tag sits on main's merge commit, which dev never contains; without it git-cliff lumps releases together.
+    if [ "$base" = dev ]; then git merge --no-edit -m "chore: sync main" origin/main; fi
+    uv version {{version}}
+    if [ -f CITATION.cff ]; then sed -i.bak "s/^version: .*/version: {{version}}/" CITATION.cff && rm CITATION.cff.bak && git add CITATION.cff; fi
+    just _cliff "--tag v{{version}}"
+    git add pyproject.toml uv.lock CHANGELOG.md
+    git commit -m "chore(release): v{{version}}"
+    git push -u origin "release/v{{version}}"
+    if [ "$base" = dev ]; then
+        echo "Pushed release/v{{version}}. Squash-merge a PR into dev titled 'chore(release): v{{version}}', then merge a PR dev -> main, then run: just release-tag on main"
+    else
+        echo "Pushed release/v{{version}}. Squash-merge a PR into main titled 'chore(release): v{{version}}', then run: just release-tag on main"
+    fi
+
+# Tag the release on main after the release PR is merged; pushing the tag starts the release workflow
+[group('release')]
+[confirm('Tag the current main commit and push the tag?')]
+release-tag:
+    test "$(git branch --show-current)" = "main" || { echo "run on main"; exit 1; }
+    test -z "$(git status --porcelain)" || { echo "working tree is not clean"; exit 1; }
+    git fetch origin
+    test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" || { echo "main must match origin/main"; exit 1; }
+    tag="v$(uv version --short)"; \
+    ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "$tag exists locally"; exit 1; }; \
+    ! git ls-remote --tags origin "refs/tags/$tag" | grep -q . || { echo "$tag exists on origin"; exit 1; }; \
+    git tag -a "$tag" -m "Release $tag"; \
+    git push origin "$tag"; \
+    echo "Pushed $tag. Watch the Release workflow."
+
+
+# Remove build, test and environment artifacts
+[group('cleanup')]
+[confirm('Delete .venv and caches?')]
+clean:
+    rm -rf .venv .venv-* dist *.egg-info .pytest_cache .ruff_cache htmlcov .coverage
+    find . -type d -name "__pycache__" -exec rm -rf {} +

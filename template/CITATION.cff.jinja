@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use {{ project_name }} in your work, please cite it as below."
+title: "{{ project_name }}{% if description %}: {{ description }}{% endif %}"
+type: software
+version: 0.1.0
+{%- if license != 'none' %}
+license: {{ license }}
+{%- endif %}
+repository-code: "{{ repo_url }}"
+authors:
+  - family-names: "{{ author_name.split(' ')[-1] }}"
+{%- if ' ' in author_name %}
+    given-names: "{{ author_name.split(' ')[:-1] | join(' ') }}"
+{%- endif %}

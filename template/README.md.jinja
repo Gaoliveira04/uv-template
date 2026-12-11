@@ -1,0 +1,35 @@
+# {{ project_name }}
+
+[![CI]({{ repo_url }}/actions/workflows/ci.yml/badge.svg)]({{ repo_url }}/actions/workflows/ci.yml)
+[![Test]({{ repo_url }}/actions/workflows/test.yml/badge.svg)]({{ repo_url }}/actions/workflows/test.yml)
+{% if include_docs %}[![Docs]({{ repo_url }}/actions/workflows/docs.yml/badge.svg)]({{ docs_url }})
+{% endif %}[![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/copier-org/copier)
+
+{%- if description %}
+
+{{ description }}
+{%- endif %}
+
+{% if include_docs %}Documentation: <{{ docs_url }}>
+
+{% endif %}## Install
+
+```bash
+{% if include_cli %}uv tool install{% else %}uv add{% endif %} git+{{ repo_url }}
+```
+{%- if include_cli %}
+
+## Usage
+
+```bash
+{{ package_name }} --help
+{{ package_name }} hello --name you
+```
+{%- endif %}
+
+## Development
+
+```bash
+uv sync
+just check
+```

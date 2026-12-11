@@ -1,0 +1,8 @@
+"""Installed version of {{ project_name }}, with a fallback for uninstalled checkouts."""
+
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__: str = version("{{ project_name }}")
+except PackageNotFoundError:  # pragma: no cover - uninstalled checkout
+    __version__ = "0+unknown"

@@ -1,0 +1,25 @@
+# CLAUDE.md
+
+Instructions for an AI agent (or human) contributing to this repository. Read this first.
+
+## What this is
+
+`{{ project_name }}`{% if description %}: {{ description }}{% else %}: <one paragraph on what it does, for whom, and what is out of scope>{% endif %}
+
+## Stack
+
+Python {{ python_min }}+, `uv`, {% if include_cli %}rich-click, {% endif %}pytest, pytest-cov, ruff, `ty`, import-linter{% if include_docs %}, zensical{% endif %}.
+
+## Commands
+
+Run `just` to list commands. While working, run specific tests (`just test -k name`). Before reporting a change as done, run `just check`. Report every failure; never assume one was already there.
+
+## Code rules
+
+- **Layers.** Import rules live in `[tool.importlinter]` in `pyproject.toml`. If a rule blocks you, change the design. Do not weaken the rule.
+- **Docstrings.** Google style: a summary line, then the facts the signature does not show (units, side effects). Add `Args` for every parameter, `Returns` when the function returns a value, and `Raises` for exceptions a caller should handle. Say what each value means, not just its name or type.
+- **Tests.** Test our code, not what the libraries do for us. A test should fail only if our code is wrong.
+
+## Workflow
+
+Branches, issues, specs, plans and shipping follow `.claude/rules/superpowers.md`.

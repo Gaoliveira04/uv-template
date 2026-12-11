@@ -1,0 +1,26 @@
+{% raw %}name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional-title:
+    name: Conventional Commit title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+{% endraw %}          pattern='^({{ commit_types | join('|') }})(\([a-z0-9._/-]+\))?!?: .+'
+{% raw %}          if [[ "$PR_TITLE" =~ $pattern ]]; then
+            echo "PR title is a valid Conventional Commit."
+          else
+            echo "::error::PR title must follow Conventional Commits, e.g. 'fix(clients): retry on 429'. Got: $PR_TITLE"
+            exit 1
+          fi
+{% endraw %}

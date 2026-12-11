@@ -1,0 +1,175 @@
+_subdirectory: template
+
+project_name:
+    type: str
+    qmark: "    ◆"
+    help: What is your project name? (distribution name, e.g. my-app)
+    validator: >-
+        {% if not (project_name | regex_search('^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$')) %}
+        Must be a valid distribution name (letters, digits, . _ -), e.g. my-app.
+        {% endif %}
+
+package_name:
+    type: str
+    qmark: "    ◆"
+    help: What is your Python package name?
+    default: "{{ project_name | lower | replace('-', '_') | replace('.', '_') }}"
+    validator: >-
+        {% set keywords = ['and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield'] %}
+        {% if not (package_name | regex_search('^[a-z_][a-z0-9_]*$')) or package_name in keywords %}
+        Must be a lowercase Python identifier (letters, digits, underscores) and not a Python keyword.
+        {% endif %}
+
+description:
+    type: str
+    qmark: "    ◆"
+    help: One-line project description
+    default: ""
+    validator: >-
+        {% if '"' in description or '\\' in description %}Must not contain " or \.{% endif %}
+
+preset:
+    type: str
+    qmark: "    ◆"
+    help: "Preset: full (CLI, docs, project board) or minimal (none of them)"
+    default: full
+    choices: [full, minimal]
+
+include_cli:
+    type: bool
+    qmark: "    ◆"
+    help: Do you want to include the CLI template?
+    default: "{{ preset == 'full' }}"
+
+github_user:
+    type: str
+    qmark: "    ◆"
+    help: GitHub user or organization that will host the repository
+
+author_name:
+    type: str
+    qmark: "    ◆"
+    help: Author name (pyproject, LICENSE)
+    validator: >-
+        {% if '"' in author_name or '\\' in author_name %}Must not contain " or \.{% endif %}
+
+author_email:
+    type: str
+    qmark: "    ◆"
+    help: Author email (pyproject, security and conduct contact)
+
+visibility:
+    type: str
+    qmark: "    ◆"
+    help: GitHub repository visibility (gh-setup)
+    default: private
+    choices: [private, public]
+
+branch_model:
+    type: str
+    qmark: "    ◆"
+    help: "Branches: gitflow (main + dev) or trunk (main only)"
+    default: gitflow
+    choices: [gitflow, trunk]
+
+python_min:
+    type: str
+    qmark: "    ◆"
+    help: Oldest supported Python version
+    default: "3.11"
+    choices: ["3.11", "3.12", "3.13", "3.14"]
+
+license:
+    type: str
+    qmark: "    ◆"
+    help: License for the project
+    default: MIT
+    choices: [MIT, Apache-2.0, none]
+
+include_docs:
+    type: bool
+    qmark: "    ◆"
+    help: Include the Zensical documentation site and its GitHub Pages deploy?
+    default: "{{ preset == 'full' }}"
+
+python_versions:
+    type: yaml
+    when: false
+    default: "{{ ['3.11', '3.12', '3.13', '3.14'] | select('ge', python_min) | list }}"
+
+base_branch:
+    type: str
+    when: false
+    default: "{{ 'dev' if branch_model == 'gitflow' else 'main' }}"
+
+protected_branches:
+    type: str
+    when: false
+    default: "{{ 'main, dev' if branch_model == 'gitflow' else 'main' }}"
+
+repo_url:
+    type: str
+    when: false
+    default: "https://github.com/{{ github_user }}/{{ project_name }}"
+
+docs_url:
+    type: str
+    when: false
+    default: "https://{{ github_user }}.github.io/{{ project_name }}/"
+
+commit_types:
+    type: yaml
+    when: false
+    default: "[feat, fix, perf, refactor, docs, chore, ci, test, style, build, revert]"
+
+required_checks:
+    type: yaml
+    when: false
+    default: >-
+        {{ (['Lint and typecheck']
+        + (python_versions | map('regex_replace', '^(.*)$', 'Test (Python \\1)') | list)
+        + (['Build docs'] if include_docs else [])
+        + ['Lint workflows with zizmor', 'Conventional Commit title']) | tojson }}
+
+include_claude:
+    type: bool
+    qmark: "    ◆"
+    help: Include CLAUDE.md and the .claude workflow rules for AI agents?
+    default: true
+
+include_project_board:
+    type: bool
+    qmark: "    ◆"
+    help: Create a GitHub project board in gh-setup? (needs the project token scope)
+    default: "{{ preset == 'full' }}"
+
+_message_after_copy: |
+
+    Next steps:
+        cd {{ _copier_conf.dst_path }}
+        just gh-setup    # create the {{ visibility }} repo {{ github_user }}/{{ project_name }}{% if include_project_board %} and a project board{% endif %}, then push {{ protected_branches }}
+        just             # list every recipe
+    {%- if include_docs %}
+        just docs-serve  # preview the docs site
+    {%- endif %}
+
+_exclude:
+    - .github/rulesets/_ruleset.json
+
+_skip_if_exists:
+    - README.md
+    - CHANGELOG.md
+    - CLAUDE.md
+    - AGENTS.md
+    - CITATION.cff
+    - docs/*.md
+    - src/**
+    - tests/**
+
+_tasks:
+    - uv lock --quiet
+    - "[ -d .git ] || git init --quiet -b main"
+    - >-
+        git rev-parse -q --verify HEAD >/dev/null
+        || { git add -A && git commit --quiet -m "chore: initial commit from template" && git branch dev; }
+    - command -v prek >/dev/null && prek install || echo "prek not found; run 'prek install' to enable the git hooks"

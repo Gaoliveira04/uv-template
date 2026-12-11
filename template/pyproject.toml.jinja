@@ -1,0 +1,154 @@
+[project]
+name = "{{ project_name }}"
+version = "0.1.0"
+description = "{{ description }}"
+readme = "README.md"
+authors = [
+    { name = "{{ author_name }}", email = "{{ author_email }}" }
+]
+{%- if license != 'none' %}
+license = "{{ license }}"
+{%- endif %}
+classifiers = [
+    "Typing :: Typed",
+]
+requires-python = ">={{ python_min }}"
+dependencies = [
+{%- if include_cli %}
+    "rich-click>=1.9,<1.10",
+{%- endif %}
+]
+
+[project.urls]
+Homepage = "{{ repo_url }}"
+{%- if include_docs %}
+Documentation = "{{ docs_url }}"
+{%- endif %}
+Changelog = "{{ repo_url }}/blob/main/CHANGELOG.md"
+Issues = "{{ repo_url }}/issues"
+{%- if include_cli %}
+
+[project.scripts]
+{{ package_name }} = "{{ package_name }}.cli:main"
+{%- endif %}
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "{{ package_name }}"
+
+[dependency-groups]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "typecheck" },
+{%- if include_docs %}
+    { include-group = "docs" },
+{%- endif %}
+]
+lint = [
+    "import-linter>=2.17",
+    "ruff>=0.17.6",
+]
+test = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]
+typecheck = [
+    "ty>=1.0.0",
+]
+{%- if include_docs %}
+docs = [
+    "mkdocstrings-python>=2.0.11",
+    "zensical>=0.1.4",
+]
+{%- endif %}
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 88
+preview = true
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # Pyflakes
+    "I",     # isort (import sorting)
+    "B",     # flake8-bugbear
+    "B9",    # bugbear extensions
+    "C4",    # flake8-comprehensions
+    "SIM",   # flake8-simplify
+    "UP",    # pyupgrade
+    "PIE",   # flake8-pie
+    "PGH",   # pygrep-hooks
+    "PYI",   # flake8-pyi
+    "RUF",   # Ruff-specific rules
+    "D",     # pydocstyle (docstring checks)
+    "DOC",   # pydoclint (signature/docstring consistency)
+]
+ignore = [
+    "line-too-long",
+    "undocumented-public-module",
+    "undocumented-public-package",
+    "undocumented-magic-method",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pydoclint]
+ignore-one-line-docstrings = true
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "DOC"]
+
+[tool.ty.environment]
+root = ["."]
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov --cov-report=term"
+
+[tool.coverage.run]
+source = ["src/{{ package_name }}"]
+omit = ["*/__main__.py"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 80
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+    "raise NotImplementedError",
+]
+
+[tool.importlinter]
+root_package = "{{ package_name }}"
+
+[[tool.importlinter.contracts]]
+name = "version is a leaf module"
+type = "forbidden"
+source_modules = ["{{ package_name }}.version"]
+forbidden_modules = ["{{ package_name }}"]
+as_packages = false
+{%- if include_cli %}
+
+[[tool.importlinter.contracts]]
+name = "Core does not import the CLI"
+type = "forbidden"
+source_modules = ["{{ package_name }}"]
+forbidden_modules = ["{{ package_name }}.cli"]
+as_packages = false
+{%- endif %}

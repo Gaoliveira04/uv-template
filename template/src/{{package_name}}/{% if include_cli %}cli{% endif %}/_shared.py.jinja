@@ -1,0 +1,319 @@
+"""Shared CLI plumbing: the global flags, the help epilog, logging setup and `command`."""
+
+import functools
+import logging
+import os
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from textwrap import dedent
+from typing import Any, TypeVar, cast
+
+import rich_click as click
+from click.exceptions import Exit
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.logging import RichHandler
+from rich.measure import Measurement
+from rich.table import Table
+from rich.text import Text
+from rich_click.rich_help_formatter import RichHelpFormatter
+from rich_click.rich_panel import RichCommandPanel
+
+log = logging.getLogger(__name__)
+
+#: TypeVar: What a Click decorator takes and returns: a command or a function.
+FC = TypeVar("FC", bound=Callable[..., Any] | click.Command)
+
+#: Path: Log file used when `--log-file` is not given: per user, never the current directory.
+DEFAULT_LOG_FILE: Path = (
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    / "{{ package_name }}"
+    / "{{ package_name }}.log"
+)
+
+
+@dataclass
+class GlobalOptions:
+    """The global logging flags, kept in `ctx.obj` and filled in at every level.
+
+    Attributes:
+        verbose (bool): Show `DEBUG` messages and full tracebacks on the console.
+        quiet (bool): Do not log to the console at all.
+        log_file (Path): File that receives the full log.
+    """
+
+    verbose: bool = False
+    quiet: bool = False
+    log_file: Path = DEFAULT_LOG_FILE
+
+
+def _set_flag(ctx: click.Context, param: click.Parameter, value: bool) -> None:
+    """Record `-v` or `-q` in `GlobalOptions`; refuse both, even across levels."""
+    if not value or ctx.resilient_parsing:
+        return
+    opts = ctx.ensure_object(GlobalOptions)
+    other = "quiet" if param.name == "verbose" else "verbose"
+    if getattr(opts, other):
+        raise click.UsageError(
+            "-v/--verbose and -q/--quiet cannot be used together.", ctx
+        )
+    setattr(opts, param.name, True)
+
+
+def _set_log_file(
+    ctx: click.Context, _param: click.Parameter, value: Path | None
+) -> None:
+    """Record `--log-file` in `GlobalOptions`; the last one given wins."""
+    if value is not None and not ctx.resilient_parsing:
+        ctx.ensure_object(GlobalOptions).log_file = value
+
+
+def common_options(
+    panel: str = "Inherited flags", first: Sequence[str] = ()
+) -> Callable[[FC], FC]:
+    """Add the global flags `-v`, `-q` and `--log-file` to a command or group.
+
+    The options write into the context's `GlobalOptions` instead of reaching the
+    handler, so they work at every level of the command line and a flag given before
+    the subcommand is not reset by the subcommand's defaults.
+
+    Args:
+        panel (str): Help panel that lists these flags and `--help`.
+        first (Sequence[str]): Other options of the command listed first in that
+            panel (the root's `--version`).
+
+    Returns:
+        Callable[[FC], FC]: The decorator.
+    """
+
+    def decorator(f: FC) -> FC:
+        options = (
+            click.option(
+                "-v",
+                "--verbose",
+                is_flag=True,
+                expose_value=False,
+                callback=_set_flag,
+                help="Enable verbose/debug log output",
+            ),
+            click.option(
+                "-q",
+                "--quiet",
+                is_flag=True,
+                expose_value=False,
+                callback=_set_flag,
+                help="Suppress console log output",
+            ),
+            click.option(
+                "--log-file",
+                type=click.Path(path_type=Path),
+                default=None,
+                expose_value=False,
+                callback=_set_log_file,
+                metavar="FILE",
+                help=f"File that receives the full log (default: {DEFAULT_LOG_FILE})",
+            ),
+        )
+        for option in reversed(options):
+            f = option(f)
+        flags = [*first, "--verbose", "--quiet", "--log-file", "--help"]
+        return click.option_panel(panel, options=flags)(f)
+
+    return decorator
+
+
+#: str: The "Learn more" section that ends every help page.
+LEARN_MORE = """\
+Use `{{ package_name }} <command> --help` for more information about a command."""
+
+
+class _TextPanel(RichCommandPanel):
+    """A help panel holding free text, drawn with the active theme's command-panel styles."""
+
+    def __init__(self, name: str, text: Text):
+        super().__init__(name)
+        self.text = text
+
+    def get_table(self, command: Any, ctx: Any, formatter: RichHelpFormatter) -> Table:
+        table = super().get_table(command, ctx, formatter)
+        # Swap the command/help columns (bold, no-wrap names) for one plain text column.
+        table.columns.clear()
+        table.add_column()
+        table.add_row(self.text)
+        return table
+
+
+class _Epilog(Text):
+    """An epilog whose sections are drawn as help panels of the active theme.
+
+    It stays a `Text` because rich-click prints a Text epilog as is but joins the
+    lines of a plain string (`get_rich_epilog`); test_help_keeps_the_epilog_lines
+    guards this on upgrades.
+    """
+
+    def __init__(self, sections: list[tuple[str, Text]]):
+        super().__init__("\n\n".join(f"{t}\n{b}" for t, b in sections))
+        self.sections = sections
+
+    def __rich_measure__(
+        self, console: Console, options: ConsoleOptions
+    ) -> Measurement:
+        # Take the full width, as the panels do.
+        return Measurement(options.max_width, options.max_width)
+
+    def __rich_console__(  # ty: ignore[incompatible-method-override]  # yields renderables, not Segments
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        # rich-click types the context as optional; help is only drawn inside one.
+        ctx: Any = click.get_current_context()
+        formatter = ctx.make_formatter()
+        for title, body in self.sections:
+            body = body.copy()
+            body.highlight_regex(r"(?m)^\$ .*$", formatter.config.style_command)
+            yield _TextPanel(title, body).render(ctx.command, ctx, formatter)
+
+
+def examples_epilog(text: str) -> str:
+    """Build a help page's epilog: its examples, then `LEARN_MORE`.
+
+    Args:
+        text (str): The examples, one `# when` line above their `$ {{ package_name }}` lines; empty
+            for a page with no examples, which then gets only "Learn more".
+
+    Returns:
+        str: The epilog, a `rich.text.Text` typed as `str` for Click.
+    """
+    sections = []
+    if text:
+        examples = Text(dedent(text))
+        examples.highlight_regex(r"(?m)^#.*$", "dim")
+        sections.append(("Examples", examples))
+    sections.append(("Learn more", Text(LEARN_MORE)))
+    return cast(str, _Epilog(sections))
+
+
+_FORMAT = "%(asctime)s.%(msecs)03d [%(levelname)-5s] %(message)s"
+_DATE_FORMAT = "%H:%M:%S"
+
+
+class _FileHandler(RotatingFileHandler):
+    """File handler installed by `setup_logging`, so that it can be told apart and removed."""
+
+
+class _ConsoleHandler(RichHandler):
+    """Console handler installed by `setup_logging`, so that it can be told apart and removed."""
+
+
+class _ConsoleFormatter(logging.Formatter):
+    """Collapses tracebacks to a pointer to the log file.
+
+    Only reached without `-v`: with `rich_tracebacks` on, RichHandler draws the
+    traceback itself and calls `formatMessage`, not `format`.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        if not (record.exc_info or record.exc_text):
+            return super().format(record)
+        # Hide the traceback for this handler only; the file handler still needs it.
+        saved = record.exc_info, record.exc_text
+        record.exc_info = record.exc_text = None
+        try:
+            return super().format(record) + "  (see log file for full traceback)"
+        finally:
+            record.exc_info, record.exc_text = saved
+
+
+def _remove_cli_handlers() -> None:
+    """Remove and close the handlers `setup_logging` installed, leaving any others."""
+    root_logger = logging.getLogger()
+    for handler in list(root_logger.handlers):
+        if isinstance(handler, _FileHandler | _ConsoleHandler):
+            root_logger.removeHandler(handler)
+            handler.close()
+
+
+def setup_logging(log_file: Path, verbose: bool = False, quiet: bool = False) -> None:
+    """Configure the root logger with a file handler and a console handler.
+
+    The file handler always records `DEBUG` and above and rotates at 10 MiB, keeping
+    three backups. Unless `quiet` is set, the console handler writes `INFO` (or
+    `DEBUG` if `verbose`) to stdout through Rich's `RichHandler`, which drops color
+    when stdout is not a terminal or `NO_COLOR` is set. Calling this again replaces the handlers of the previous call.
+
+    Args:
+        log_file (Path): File that receives the persistent log, appended to. Its
+            parent folders are created if missing.
+        verbose (bool): Show `DEBUG` messages and full tracebacks on the console.
+        quiet (bool): Do not log to the console at all.
+    """
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    _remove_cli_handlers()
+
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.DEBUG)
+    logging.captureWarnings(True)
+
+    file_handler = _FileHandler(
+        log_file, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8"
+    )
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATE_FORMAT))
+    root_logger.addHandler(file_handler)
+
+    if not quiet:
+        console_handler = _ConsoleHandler(
+            console=Console(file=sys.stdout),
+            show_path=False,
+            log_time_format=_DATE_FORMAT,
+            rich_tracebacks=verbose,
+        )
+        console_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
+        console_handler.setFormatter(_ConsoleFormatter())
+        root_logger.addHandler(console_handler)
+
+    log.debug("[CLI] Initialized logging (target: %s)", log_file)
+
+
+def command(handler: Callable[..., int | None]) -> Callable[..., int]:
+    """Decorate a subcommand handler with the logging setup and the error ladder.
+
+    The wrapper configures logging from the context's `GlobalOptions`, runs the
+    handler with its keyword arguments and turns what it raises into an exit code:
+    130 for `KeyboardInterrupt`, 1 for `OSError`/`ValueError` (logged as the
+    message) and 1 for any other exception (logged with its traceback). Click's own
+    exceptions (usage errors, `Abort`, `ctx.exit`) pass through to `main`. A handler
+    that returns `None` exits 0.
+
+    Log lines are prefixed with the command name, as in `[CLI:hello]`.
+
+    Args:
+        handler (Callable): The command's handler.
+
+    Returns:
+        Callable: The wrapped handler; it keeps its name and docstring.
+    """
+
+    @functools.wraps(handler)
+    def wrapper(**kwargs: Any) -> int:
+        # rich-click types the context as optional; a command always runs inside one.
+        ctx = cast(click.Context, click.get_current_context())
+        tag = ctx.command.name
+        opts = ctx.ensure_object(GlobalOptions)
+        try:
+            setup_logging(opts.log_file, verbose=opts.verbose, quiet=opts.quiet)
+            return handler(**kwargs) or 0
+        except (click.ClickException, click.Abort, Exit):
+            raise
+        except KeyboardInterrupt:
+            log.warning("[CLI:%s] Interrupted by user", tag)
+            return 130
+        except (OSError, ValueError) as e:
+            log.error("[CLI:%s] %s", tag, e)
+            return 1
+        except Exception:
+            log.exception("[CLI:%s] Unexpected error", tag)
+            return 1
+
+    return wrapper

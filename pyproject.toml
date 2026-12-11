@@ -1,0 +1,24 @@
+[project]
+name = "template"
+version = "0.1.0"
+description = "Copier template for uv Python projects"
+readme = "README.md"
+authors = [
+    { name = "Gaoliveira04", email = "gaoliveira04@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "copier>=9.19.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+# Expected: tests render the working tree via vcs_ref="HEAD".
+filterwarnings = ["ignore:Dirty template changes included"]

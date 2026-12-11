@@ -1,0 +1,71 @@
+name: Bug Report
+description: The template renders something wrong, or a generated project misbehaves.
+title: "BUG: "
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: What happened? What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to trigger the bug.
+      placeholder: |
+        1. Run `uvx copier copy --trust gh:Gaoliveira04/uv-template my-app -d branch_model=trunk`
+        2. Run `just check` in `my-app`
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: template-version
+    attributes:
+      label: Template version
+      description: The `_commit` value in the generated project's `.copier-answers.yml`.
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: copier-version
+    attributes:
+      label: Copier version
+      description: Output of `uvx copier --version`.
+      placeholder: "9.19.1"
+    validations:
+      required: true
+  - type: textarea
+    id: answers
+    attributes:
+      label: Copier answers
+      description: The relevant part of `.copier-answers.yml` (redact anything private).
+      render: yaml
+    validations:
+      required: false
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Logs, tracebacks, screenshots, or anything else that helps.
+    validations:
+      required: false

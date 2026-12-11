@@ -1,0 +1,29 @@
+"""Command-line interface (CLI) package for {{ package_name }}, built with rich-click.
+
+`root.py` holds the `cli` group and `main`, which runs it and returns the exit code.
+Each command lives in its own module (`hello.py` is the one to copy) and exposes one
+Click object named `cmd`:
+
+    @click.command("name", help="Description.", short_help="One line.")
+    @click.option("--flag", ...)
+    @common_options()
+    @command
+    def cmd(flag: ...) -> int:
+        ...
+
+The handler takes one keyword argument per option and returns an exit code (0
+success, 1 failure, 130 interrupted). Help text comes from `help=`, never from the
+docstring. `common_options()` adds `-v`, `-q` and `--log-file` at every level;
+`command` sets up logging and turns exceptions into exit codes.
+
+To add a command, add its `cmd` to `_COMMANDS` in `root.py`; it then appears in the
+"Commands" help panel. A group of commands is a `click.Group` with
+`no_args_is_help=False` (otherwise rich-click calls `sys.exit(2)` itself).
+
+Import heavy dependencies inside the handler, not at module top: this package is
+imported for every command, including `{{ package_name }} --help`.
+"""
+
+from {{ package_name }}.cli.root import cli, main
+
+__all__ = ["cli", "main"]

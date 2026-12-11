@@ -1,0 +1,190 @@
+"""Tests for the CLI: the root group, the global flags, logging and `hello`."""
+
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import rich_click as click
+
+from {{ package_name }} import __version__
+from {{ package_name }}.cli import hello, main
+from {{ package_name }}.cli._shared import (
+    DEFAULT_LOG_FILE,
+    _ConsoleFormatter,
+    _remove_cli_handlers,
+)
+from {{ package_name }}.cli.root import cli
+
+
+@pytest.fixture(autouse=True)
+def _release_log_files():
+    """The CLI keeps its log file open; close it so that temporary folders can go."""
+    yield
+    _remove_cli_handlers()
+
+
+@pytest.fixture(autouse=True)
+def _plain_help(monkeypatch):
+    """rich-click forces colour when `GITHUB_ACTIONS` is set; the help tests need plain text."""
+    monkeypatch.setattr(
+        cli.context_settings["rich_help_config"], "force_terminal", False
+    )
+
+
+@pytest.fixture
+def log_file(tmp_path):
+    return tmp_path / "logs" / "x.log"
+
+
+@pytest.fixture
+def run(log_file):
+    """Runs the CLI with its log file inside the temporary folder."""
+
+    def _run(*argv):
+        return main([*map(str, argv), "--log-file", str(log_file)])
+
+    return _run
+
+
+class TestParser:
+    """Tests for the root group and the global flags."""
+
+    @pytest.fixture
+    def logging_calls(self, monkeypatch, tmp_path):
+        """Records what `setup_logging` gets instead of configuring logging."""
+        calls = []
+
+        def record(log_file, verbose=False, quiet=False):
+            calls.append(
+                SimpleNamespace(log_file=log_file, verbose=verbose, quiet=quiet)
+            )
+
+        monkeypatch.setattr("{{ package_name }}.cli._shared.setup_logging", record)
+        monkeypatch.chdir(tmp_path)
+        return calls
+
+    @pytest.mark.parametrize("argv", [["-v", "hello"], ["hello", "-v"]])
+    def test_flags_work_before_and_after_the_command(self, argv, logging_calls):
+        assert main(argv) == 0
+        assert logging_calls[-1].verbose is True
+
+    def test_flag_given_early_survives_the_subcommand(self, logging_calls):
+        assert main(["-q", "--log-file", "a.log", "hello"]) == 0
+        assert logging_calls[-1].quiet is True
+        assert logging_calls[-1].log_file == Path("a.log")
+
+    def test_last_log_file_wins_across_levels(self, logging_calls, tmp_path):
+        a, b = tmp_path / "a.log", tmp_path / "b.log"
+        assert main(["--log-file", str(a), "hello", "--log-file", str(b)]) == 0
+        assert logging_calls[-1].log_file == b
+
+    def test_verbose_and_quiet_conflict(self, logging_calls, capsys):
+        assert main(["-v", "-q", "hello"]) == 2
+        assert main(["-v", "hello", "-q"]) == 2
+        assert "-q/--quiet" in capsys.readouterr().err
+
+    def test_without_a_command_prints_help(self, capsys):
+        assert main([]) == 0
+        assert "hello" in capsys.readouterr().out
+
+    def test_version(self, capsys):
+        assert main(["-V"]) == 0
+        assert __version__ in capsys.readouterr().out
+
+    def test_completion_env_var_prints_the_script(self, monkeypatch, capsys):
+        """Guards the completion line in the root epilog."""
+        monkeypatch.setenv("_{{ package_name | upper }}_COMPLETE", "zsh_source")
+        with pytest.raises(SystemExit):
+            main([])
+        assert "_{{ package_name | upper }}_COMPLETE" in capsys.readouterr().out
+
+    def test_unknown_command_is_a_usage_error(self, capsys):
+        assert main(["nope"]) == 2
+        assert "nope" in capsys.readouterr().err
+
+    def test_help_keeps_the_epilog_lines(self, capsys):
+        """Guards `examples_epilog`: a plain-string epilog would get its lines joined."""
+        assert main(["hello", "-h"]) == 0
+        lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+        assert "Examples" in lines
+        assert "$ {{ package_name }} hello --name Ada" in lines
+        assert "Learn more" in lines
+
+    def test_epilog_follows_the_theme(self, monkeypatch, capsys):
+        """The epilog sections are drawn as panels of whatever theme is configured."""
+        boxed = click.RichHelpConfiguration(
+            theme="default-box", padding_epilog=0, force_terminal=False
+        )
+        monkeypatch.setitem(cli.context_settings, "rich_help_config", boxed)
+        assert main(["hello", "-h"]) == 0
+        out = capsys.readouterr().out
+        assert "╭─ Examples ─" in out
+        assert "╭─ Learn more ─" in out
+
+
+class TestLogging:
+    """Tests for the console and file output."""
+
+    def test_console_shows_info_and_the_file_keeps_debug(self, run, log_file, capsys):
+        assert run("hello", "--name", "Ada") == 0
+        assert "Hello, Ada!" in capsys.readouterr().out
+        assert "Initialized logging" in log_file.read_text()
+
+    def test_quiet_prints_nothing(self, run, capsys):
+        assert run("hello", "-q") == 0
+        assert capsys.readouterr().out == ""
+
+    def test_default_log_file_is_not_in_the_current_directory(self):
+        assert DEFAULT_LOG_FILE.is_absolute()
+
+    def test_unwritable_log_file_is_an_error_not_a_crash(self, tmp_path):
+        blocker = tmp_path / "file"
+        blocker.write_text("")
+        assert main(["hello", "--log-file", str(blocker / "x.log")]) == 1
+
+    @pytest.mark.parametrize(
+        ("error", "code", "traceback"),
+        [
+            (ValueError("bad input"), 1, False),
+            (KeyboardInterrupt(), 130, False),
+            (click.Abort(), 130, False),
+            (click.UsageError("bad"), 2, False),
+            (RuntimeError("bug"), 1, True),
+        ],
+    )
+    def test_errors_become_exit_codes(
+        self, run, log_file, monkeypatch, error, code, traceback
+    ):
+        def fail(*_args):
+            raise error
+
+        monkeypatch.setattr(hello.log, "info", fail)
+        assert run("hello", "-q") == code
+        assert ("Traceback" in log_file.read_text()) is traceback
+
+    @pytest.mark.parametrize("verbose", [False, True])
+    def test_traceback_only_on_console_when_verbose(
+        self, run, monkeypatch, capsys, verbose
+    ):
+        def fail(*_args):
+            raise RuntimeError("bug")
+
+        monkeypatch.setattr(hello.log, "info", fail)
+        assert run("hello", *(["-v"] if verbose else [])) == 1
+        out = capsys.readouterr().out
+
+        assert ("Traceback" in out) is verbose
+        assert ("see log file" in out) is (not verbose)
+
+    def test_collapsed_traceback_stays_on_the_record(self):
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            record = logging.LogRecord(
+                "x", logging.ERROR, __file__, 1, "failed", (), sys.exc_info()
+            )
+
+        assert "Traceback" not in _ConsoleFormatter().format(record)
+        assert record.exc_info is not None  # left intact for the file handler

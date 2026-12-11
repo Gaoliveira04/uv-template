@@ -1,0 +1,32 @@
+"""The `hello` command: an example to copy when adding a command."""
+
+import logging
+
+import rich_click as click
+
+from {{ package_name }}.cli._shared import command, common_options, examples_epilog
+
+log = logging.getLogger(__name__)
+
+
+@click.command(
+    "hello",
+    help="Greet someone. Copy this module to add a command.",
+    short_help="Greet someone.",
+    epilog=examples_epilog("""\
+  # Greet the world
+  $ {{ package_name }} hello
+
+  # Greet someone by name
+  $ {{ package_name }} hello --name Ada"""),
+)
+@click.option_panel("Flags", options=["--name"])
+@click.option(
+    "--name", default="world", metavar="NAME", help="Who to greet (default: world)"
+)
+@common_options()
+@command
+def cmd(name: str) -> int:
+    """Greet `name` through the log, so that `-q` silences it."""
+    log.info("[CLI:hello] Hello, %s!", name)
+    return 0

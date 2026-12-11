@@ -1,0 +1,81 @@
+"""Composition root of the CLI: the root group, its commands and `main`."""
+
+from collections.abc import Sequence
+
+import rich_click as click
+
+from {{ package_name }} import __version__
+from {{ package_name }}.cli import hello
+from {{ package_name }}.cli._shared import (
+    GlobalOptions,
+    common_options,
+    examples_epilog,
+)
+
+_COMMANDS = (hello.cmd,)
+
+
+@click.group(
+    "{{ package_name }}",
+    help={{ description | tojson }},
+    epilog=examples_epilog("""\
+  # Greet someone
+  $ {{ package_name }} hello --name Ada
+
+  # Turn on tab completion: add to ~/.zshrc (or use bash_source, fish_source)
+  $ eval "$(_{{ package_name | upper }}_COMPLETE=zsh_source {{ package_name }})\""""),
+    commands=_COMMANDS,
+    invoke_without_command=True,
+    no_args_is_help=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+@click.version_option(
+    __version__, "-V", "--version", prog_name="{{ package_name }}", message="%(prog)s %(version)s"
+)
+@click.rich_config(
+    help_config=click.RichHelpConfiguration(
+        theme="cargo-modern",
+        text_markup=None,
+        # The epilog sections are panels with their own padding (see `_shared._Epilog`).
+        padding_epilog=0,
+    )
+)
+@click.command_panel("Commands", commands=[c.name for c in _COMMANDS if c.name])
+@common_options(panel="Flags", first=["--version"])
+@click.pass_context
+def cli(ctx: click.Context) -> None:
+    """Print the help when no command is given.
+
+    Args:
+        ctx (click.Context): The root context.
+    """
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Primary execution entry point for the CLI.
+
+    Runs the chosen command and turns Click's exceptions into exit codes, so that it
+    returns instead of raising `SystemExit`.
+
+    Args:
+        argv (Sequence[str] | None): Arguments to parse (default: `sys.argv[1:]`).
+
+    Returns:
+        int: Process exit code (0 for success or help, 1 for errors, 2 for usage
+            errors, 130 when interrupted).
+    """
+    try:
+        result = cli.main(
+            argv,
+            prog_name="{{ package_name }}",
+            standalone_mode=False,
+            obj=GlobalOptions(),
+        )
+    except click.ClickException as exc:
+        exc.show()
+        return exc.exit_code
+    except click.Abort:
+        return 130
+    return result or 0

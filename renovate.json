@@ -1,0 +1,32 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits"],
+  "minimumReleaseAge": "7 days",
+  "ignorePaths": [],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/",
+      "/^template/\\.github/workflows/.+\\.jinja$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "uvx tool pins in workflows, justfiles and tests",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/",
+        "/^template/.+\\.(jinja|ya?ml)$/",
+        "/^template/justfile$/",
+        "/^tests/.+\\.py$/"
+      ],
+      "matchStrings": [
+        "\\b(?<depName>zizmor|git-cliff)==(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "pypi"
+    }
+  ],
+  "packageRules": [
+    { "matchManagers": ["github-actions"], "groupName": "GitHub Actions" },
+    { "matchManagers": ["custom.regex"], "groupName": "CLI tool pins" }
+  ]
+}

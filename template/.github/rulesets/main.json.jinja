@@ -1,0 +1,2 @@
+{%- set ruleset = {"name": "main-protection", "ref": "~DEFAULT_BRANCH", "merge": "merge" if branch_model == "gitflow" else "squash"} -%}
+{% include "template/.github/rulesets/_ruleset.json.jinja" %}

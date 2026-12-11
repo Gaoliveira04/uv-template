@@ -1,0 +1,53 @@
+{% raw %}name: Template update
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check for template updates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open an issue if the template has a newer tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          answer() { sed -n "s/^$1: *//p" .copier-answers.yml | tr -d "'\""; }
+          src="$(answer _src_path)"
+          current="$(answer _commit)"
+          case "$src" in
+            gh:*) src="https://github.com/${src#gh:}" ;;
+            https://*|git@*) ;;
+            *) echo "Template source '$src' is not a remote, skipped"; exit 0 ;;
+          esac
+          latest="$(git ls-remote --tags --refs --sort=-v:refname "$src" 'v*' | head -1 | sed 's|.*refs/tags/||')"
+          if [ -z "$latest" ] || [ "$latest" = "$current" ]; then
+            echo "Up to date (${current:-unknown})"
+            exit 0
+          fi
+          title="Template update available: $latest"
+          if gh issue list --state open --limit 200 --json title --jq '.[].title' | grep -qxF "$title"; then
+            echo "Issue already open: $title"
+            exit 0
+          fi
+          gh issue create --title "$title" --body "This project was generated from \`$src\` at \`${current:-unknown}\`; \`$latest\` is out.
+
+          Update on a feature branch, review the diff, and open a PR into {% endraw %}{{ base_branch }}{% raw %}:
+
+          \`\`\`bash
+          git switch -c chore/template-$latest {% endraw %}{{ base_branch }}{% raw %}
+          uvx copier update --trust --defaults
+          \`\`\`"
+{% endraw %}

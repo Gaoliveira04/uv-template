@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Dev
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+.coverage
+coverage.xml
+htmlcov/
+site/
+
+# Environments
+.env
+.venv
+.venv-*
+
+# MacOS
+.DS_Store
+
+# Superpowers implementation plans are working files, never committed
+docs/superpowers/plans/

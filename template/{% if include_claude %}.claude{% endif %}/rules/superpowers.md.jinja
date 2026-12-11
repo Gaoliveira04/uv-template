@@ -1,0 +1,25 @@
+# Workflow rules
+
+These override the defaults in the superpowers skills for this repository. The file is managed by the Copier template: change it there, then `copier update`.
+
+## Issues
+
+- A phase or epic is a parent issue (label `epic`). A spec or PR-sized piece of work is a sub-issue of it, opened with the Task template.
+- Questions, exploration, dependency bumps and typo fixes need no issue.
+- Never invent an issue number. If work that will become a PR has no issue, ask, or offer to open the sub-issue.
+
+## Branches
+
+- Start new work on its own branch off `{{ base_branch }}`: `<type>/<N>-<slug>` when there is an issue (`feat/12-db-tables`), `<type>/<slug>` when there is not. Types: `feat`, `fix`, `docs`, `refactor`, `chore`, `test`.
+- Never commit on {% if branch_model == 'gitflow' %}`main` or `dev`{% else %}`main`{% endif %}; prek blocks it. PRs target `{{ base_branch }}` and are squash-merged.{% if branch_model == 'gitflow' %} `dev` reaches `main` through a merge PR.{% endif %}
+
+## Specs and plans
+
+- Specs (brainstorming output) go in `docs/superpowers/specs/YYYY-MM-DD-<N>-<slug>.md` and are tracked.
+- Plans go in `docs/superpowers/plans/`, which is gitignored. Never commit a plan.
+- Write plans in the `superpowers:writing-plans` format. Every task ends with a commit step: `just check` passes, then a Conventional Commit for that task. No push.
+
+## Committing and shipping
+
+- Commit or push only when asked. Never commit `CLAUDE.md` or docs the user did not ask to commit.
+- Ship with `just ship`: it runs `just check`, pushes, and opens the PR into `{{ base_branch }}` with `Closes #N` taken from the branch name.

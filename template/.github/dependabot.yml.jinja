@@ -1,0 +1,25 @@
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: {{ base_branch }}
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # Explicit prefixes keep Dependabot PR titles passing the Conventional Commit check
+    commit-message:
+      prefix: ci
+      include: scope
+
+  - package-ecosystem: uv
+    directory: /
+    target-branch: {{ base_branch }}
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
